@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fox vs Rabbit</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "Space Grotesk", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        background: radial-gradient(circle at top, #17203d 0%, #060c1c 45%, #020409 100%);
+        color: #f6f7ff;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 24px;
+      }
+
+      .stage {
+        position: relative;
+        width: min(960px, calc(100vw - 32px));
+        aspect-ratio: 16 / 9;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+
+      #game-root {
+        width: 100%;
+        height: 100%;
+      }
+
+      canvas {
+        width: 100% !important;
+        height: 100% !important;
+        border-radius: 20px;
+        box-shadow: 0 25px 65px rgba(2, 4, 12, 0.75);
+      }
+
+      .ui {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-start;
+        padding: 20px;
+        gap: 12px;
+      }
+
+      .status {
+        background: rgba(3, 7, 19, 0.8);
+        border: 1px solid rgba(97, 135, 255, 0.35);
+        border-radius: 14px;
+        padding: 12px 18px;
+        font-size: 1rem;
+        letter-spacing: 0.4px;
+        backdrop-filter: blur(14px);
+        width: fit-content;
+      }
+
+      .status[data-state="win"] {
+        border-color: rgba(84, 255, 173, 0.6);
+        color: #99ffcf;
+      }
+
+      .status[data-state="lose"] {
+        border-color: rgba(255, 120, 120, 0.65);
+        color: #ffb3b3;
+      }
+
+      .metrics {
+        display: inline-flex;
+        gap: 18px;
+        padding: 10px 14px;
+        border-radius: 999px;
+        background: rgba(3, 4, 12, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        font-size: 0.9rem;
+        align-items: center;
+        width: fit-content;
+        backdrop-filter: blur(12px);
+      }
+
+      .metrics span {
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        font-size: 0.76rem;
+        color: #a2a8d8;
+      }
+
+      .metrics strong {
+        font-size: 1rem;
+        color: #fefefe;
+        margin-left: 4px;
+      }
+
+      .restart {
+        pointer-events: auto;
+        align-self: flex-start;
+        padding: 10px 18px;
+        border-radius: 12px;
+        background: #8093ff;
+        color: #05070f;
+        font-weight: 600;
+        border: none;
+        cursor: pointer;
+        transition: background 0.2s ease, opacity 0.2s ease;
+        box-shadow: 0 10px 35px rgba(95, 115, 255, 0.45);
+        opacity: 0;
+        transform: translateY(-10px);
+      }
+
+      .restart.visible {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      .restart:active {
+        transform: translateY(1px);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="stage">
+      <div id="game-root"></div>
+      <div class="ui">
+        <div class="status" id="status-text">Stay ahead of the fox for 60 seconds.</div>
+        <div class="metrics">
+          <span>Time <strong id="time-value">60</strong>s</span>
+          <span>Carrots <strong id="carrot-value">0 / 6</strong></span>
+          <span>Rabbit speed <strong id="speed-value">200</strong></span>
+        </div>
+        <button id="restart-btn" class="restart">Restart</button>
+      </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.js"></script>
+    <script>
+      (() => {
+        const GAME_WIDTH = 960;
+        const GAME_HEIGHT = 540;
+        const ROUND_DURATION = 60;
+        const MAX_CARROTS = 6;
+        const BASE_RABBIT_SPEED = 200;
+        const FOX_SPEED = 250;
+        const MIN_SPEED_MULTIPLIER = 0.4;
+        const JUMP_VELOCITY = -11.5;
+        const RABBIT_MAX_VELOCITY = 3.5;
+        const FOX_MAX_VELOCITY = 4.2;
+        const ACCELERATION = 0.15;
+        const FRICTION = 0.85;
+
+        const PLATFORM_LAYOUT = [
+          { x: 480, y: 520, width: 960, height: 40 },
+          { x: 200, y: 380, width: 220, height: 32 },
+          { x: 460, y: 320, width: 180, height: 32 },
+          { x: 720, y: 360, width: 220, height: 32 },
+          { x: 300, y: 220, width: 160, height: 32 },
+          { x: 650, y: 200, width: 180, height: 32 },
+          { x: 480, y: 140, width: 140, height: 32 }
+        ];
+
+        const CARROT_POSITIONS = [
+          { x: 180, y: 340 },
+          { x: 320, y: 200 },
+          { x: 460, y: 280 },
+          { x: 640, y: 160 },
+          { x: 720, y: 320 },
+          { x: 520, y: 110 }
+        ];
+
+        const ui = {
+          status: document.getElementById("status-text"),
+          time: document.getElementById("time-value"),
+          carrot: document.getElementById("carrot-value"),
+          speed: document.getElementById("speed-value"),
+          restart: document.getElementById("restart-btn")
+        };
+
+        class MainScene extends Phaser.Scene {
+          constructor() {
+            super("main");
+            this.handleCollisions = this.handleCollisions.bind(this);
+          }
+
+          init() {
+            this.collectedCarrots = 0;
+            this.remainingTime = ROUND_DURATION;
+            this.gameOver = false;
+            this.rabbitGroundContacts = 0;
+            this.foxGroundContacts = 0;
+            this.spawnGracePeriod = 2000;
+            this.spawnTime = 0;
+          }
+
+          preload() {
+            const rabbitSvg = '<svg width="48" height="48" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><ellipse cx="24" cy="32" rx="18" ry="14" fill="#f5f5f5" stroke="#ddd" stroke-width="1"/><ellipse cx="20" cy="28" rx="6" ry="8" fill="#f5f5f5"/><circle cx="18" cy="20" r="3" fill="#333"/><circle cx="30" cy="20" r="3" fill="#333"/><ellipse cx="24" cy="22" rx="2" ry="3" fill="#ff69b4"/><path d="M 12 18 Q 8 14 6 10" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M 36 18 Q 40 14 42 10" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/><ellipse cx="16" cy="16" rx="2" ry="4" fill="#f5f5f5" transform="rotate(-30 16 16)"/><ellipse cx="32" cy="16" rx="2" ry="4" fill="#f5f5f5" transform="rotate(30 32 16)"/><ellipse cx="20" cy="36" rx="4" ry="3" fill="#f5f5f5"/><ellipse cx="28" cy="36" rx="4" ry="3" fill="#f5f5f5"/></svg>';
+            const foxSvg = '<svg width="48" height="48" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg"><ellipse cx="24" cy="30" rx="16" ry="12" fill="#ff8c42" stroke="#d66" stroke-width="1"/><ellipse cx="20" cy="26" rx="5" ry="7" fill="#ff8c42"/><circle cx="18" cy="18" r="2.5" fill="#333"/><circle cx="30" cy="18" r="2.5" fill="#333"/><ellipse cx="24" cy="20" rx="1.5" ry="2" fill="#333"/><path d="M 10 16 Q 6 12 4 8" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M 38 16 Q 42 12 44 8" stroke="#333" stroke-width="2" fill="none" stroke-linecap="round"/><ellipse cx="14" cy="14" rx="2" ry="3" fill="#ff8c42" transform="rotate(-25 14 14)"/><ellipse cx="34" cy="14" rx="2" ry="3" fill="#ff8c42" transform="rotate(25 34 14)"/><ellipse cx="18" cy="34" rx="3" ry="2.5" fill="#ff8c42"/><ellipse cx="30" cy="34" rx="3" ry="2.5" fill="#ff8c42"/><path d="M 20 24 Q 24 22 28 24" stroke="#333" stroke-width="1.5" fill="none"/></svg>';
+            const carrotSvg = '<svg width="32" height="48" viewBox="0 0 32 48" xmlns="http://www.w3.org/2000/svg"><path d="M 16 4 L 20 12 L 12 12 Z" fill="#ffa500" stroke="#ff8c00" stroke-width="0.5"/><ellipse cx="16" cy="30" rx="6" ry="18" fill="#ff8c00"/><path d="M 16 12 L 16 48" stroke="#8b4513" stroke-width="2" stroke-linecap="round"/><ellipse cx="16" cy="20" rx="3" ry="8" fill="#ffa500"/><path d="M 10 16 Q 8 14 6 12" stroke="#228b22" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M 22 16 Q 24 14 26 12" stroke="#228b22" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+            const platformSvg = '<svg width="200" height="32" viewBox="0 0 200 32" xmlns="http://www.w3.org/2000/svg"><rect width="200" height="32" fill="#8b7355" rx="2"/><rect y="26" width="200" height="6" fill="#6b5a47" rx="1"/><rect y="0" width="200" height="4" fill="#a0826d" rx="1"/><line x1="0" y1="16" x2="200" y2="16" stroke="#6b5a47" stroke-width="1" opacity="0.3"/></svg>';
+            this.load.image("rabbit", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(rabbitSvg));
+            this.load.image("fox", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(foxSvg));
+            this.load.image("carrot", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(carrotSvg));
+            this.load.image("platform", "data:image/svg+xml;charset=utf-8," + encodeURIComponent(platformSvg));
+          }
+
+          create() {
+            this.cameras.main.setBackgroundColor("#050915");
+            ui.status.dataset.state = "";
+            ui.status.textContent = "Stay ahead of the fox for 60 seconds.";
+            ui.restart.classList.remove("visible");
+            ui.restart.onclick = () => {
+              this.scene.stop();
+              this.scene.start('main');
+            };
+
+            this.matter.world.setBounds(0, 0, GAME_WIDTH, GAME_HEIGHT, 32, true, true, true, true);
+            this.cursors = this.input.keyboard.createCursorKeys();
+
+            this.platforms = PLATFORM_LAYOUT.map((platform) => this.createPlatform(platform));
+            this.createRabbit();
+            this.createFox();
+            this.carrots = this.createCarrots();
+
+            this.spawnTime = this.time.now;
+
+            this.matter.world.on("collisionstart", this.handleCollisions);
+            this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+              if (this.matter && this.matter.world) {
+                this.matter.world.off("collisionstart", this.handleCollisions);
+              }
+              if (this.timerEvent) {
+                this.timerEvent.remove();
+              }
+            });
+
+            this.startTimer();
+            this.updateHud();
+          }
+
+          shutdown() {
+            if (this.timerEvent) {
+              this.timerEvent.remove();
+            }
+            if (this.matter && this.matter.world) {
+              this.matter.world.off("collisionstart", this.handleCollisions);
+            }
+          }
+
+          createPlatform({ x, y, width, height }) {
+            const platform = this.add.image(x, y, "platform");
+            platform.setDisplaySize(width, height);
+            platform.setData("type", "platform");
+            this.matter.add.gameObject(platform, {
+              isStatic: true,
+              label: "platform",
+              shape: { type: "rectangle", width, height }
+            });
+            return platform;
+          }
+
+          createRabbit() {
+            this.rabbit = this.add.sprite(150, 420, "rabbit");
+            this.matter.add.gameObject(this.rabbit, {
+              shape: { type: "rectangle", width: 32, height: 32 },
+              friction: 0.001,
+              frictionAir: 0.02
+            });
+            this.rabbit.setFixedRotation();
+            this.rabbit.setData("type", "rabbit");
+            this.rabbit.setDisplaySize(32, 32);
+            this.rabbit.setDepth(10);
+            this.rabbitGroundContacts = 0;
+            this.rabbit.setOnCollide((pair) => {
+              const other = pair.bodyA === this.rabbit.body ? pair.bodyB : pair.bodyA;
+              if (other && other.isStatic && !other.isSensor) {
+                this.rabbitGroundContacts = Math.min(this.rabbitGroundContacts + 1, 5);
+              }
+            });
+            this.rabbit.setOnCollideEnd((pair) => {
+              const other = pair.bodyA === this.rabbit.body ? pair.bodyB : pair.bodyA;
+              if (other && other.isStatic && !other.isSensor) {
+                this.rabbitGroundContacts = Math.max(0, this.rabbitGroundContacts - 1);
+              }
+            });
+          }
+
+          createFox() {
+            this.fox = this.add.sprite(800, 500, "fox");
+            this.matter.add.gameObject(this.fox, {
+              shape: { type: "rectangle", width: 32, height: 32 },
+              friction: 0.0015,
+              frictionAir: 0.018
+            });
+            this.fox.setFixedRotation();
+            this.fox.setData("type", "fox");
+            this.fox.setDisplaySize(32, 32);
+            this.fox.setDepth(10);
+            this.fox.setAlpha(1);
+            this.fox.setVisible(true);
+            this.foxGroundContacts = 0;
+            this.fox.setOnCollide((pair) => {
+              const other = pair.bodyA === this.fox.body ? pair.bodyB : pair.bodyA;
+              if (other && other.isStatic && !other.isSensor) {
+                this.foxGroundContacts = Math.min(this.foxGroundContacts + 1, 5);
+              }
+            });
+            this.fox.setOnCollideEnd((pair) => {
+              const other = pair.bodyA === this.fox.body ? pair.bodyB : pair.bodyA;
+              if (other && other.isStatic && !other.isSensor) {
+                this.foxGroundContacts = Math.max(0, this.foxGroundContacts - 1);
+              }
+            });
+          }
+
+          createCarrots() {
+            return CARROT_POSITIONS.map(({ x, y }) => {
+              const carrot = this.matter.add.sprite(x, y, "carrot", undefined, {
+                isStatic: true,
+                isSensor: true
+              });
+              carrot.setData("type", "carrot");
+              carrot.setData("collected", false);
+              carrot.setScale(0.9);
+              return carrot;
+            });
+          }
+
+          startTimer() {
+            if (this.timerEvent) {
+              this.timerEvent.remove();
+            }
+            this.timerEvent = this.time.addEvent({
+              delay: 1000,
+              callback: () => {
+                if (this.gameOver) return;
+                this.remainingTime -= 1;
+                this.updateHud();
+                if (this.remainingTime <= 0) {
+                  this.remainingTime = 0;
+                  this.finishRound("You outsmarted the fox! 🥕", "win");
+                }
+              },
+              loop: true
+            });
+          }
+
+          handleCollisions(event) {
+            if (this.gameOver) return;
+            const gracePeriodActive = this.time.now - this.spawnTime < this.spawnGracePeriod;
+            event.pairs.forEach((pair) => {
+              const goA = pair.bodyA.gameObject;
+              const goB = pair.bodyB.gameObject;
+              if (!goA || !goB) return;
+              const typeA = goA.getData("type");
+              const typeB = goB.getData("type");
+
+              if (this.isRabbitCarrotCollision(typeA, typeB)) {
+                const carrot = typeA === "carrot" ? goA : goB;
+                this.collectCarrot(carrot);
+              }
+
+              if (this.isRabbitFoxCollision(typeA, typeB) && !gracePeriodActive) {
+                this.finishRound("Fox caught the rabbit. Try again!", "lose");
+              }
+            });
+          }
+
+          isRabbitCarrotCollision(typeA, typeB) {
+            return (typeA === "rabbit" && typeB === "carrot") || (typeA === "carrot" && typeB === "rabbit");
+          }
+
+          isRabbitFoxCollision(typeA, typeB) {
+            return (typeA === "rabbit" && typeB === "fox") || (typeA === "fox" && typeB === "rabbit");
+          }
+
+          collectCarrot(carrot) {
+            if (!carrot.active || carrot.getData("collected")) {
+              return;
+            }
+            carrot.setData("collected", true);
+            carrot.destroy();
+            this.collectedCarrots = Math.min(this.collectedCarrots + 1, MAX_CARROTS);
+            this.updateHud();
+          }
+
+          update() {
+            if (this.gameOver) {
+              this.rabbit.setVelocity(0, this.rabbit.body.velocity.y);
+              this.fox.setVelocity(0, this.fox.body.velocity.y);
+              return;
+            }
+
+            // Constrain positions to world bounds
+            if (this.rabbit.x < 0 || this.rabbit.x > GAME_WIDTH || this.rabbit.y < 0 || this.rabbit.y > GAME_HEIGHT) {
+              this.rabbit.setPosition(Phaser.Math.Clamp(this.rabbit.x, 0, GAME_WIDTH), Phaser.Math.Clamp(this.rabbit.y, 0, GAME_HEIGHT));
+              this.rabbit.setVelocity(0, 0);
+            }
+            if (this.fox.x < 0 || this.fox.x > GAME_WIDTH || this.fox.y < 0 || this.fox.y > GAME_HEIGHT) {
+              this.fox.setPosition(Phaser.Math.Clamp(this.fox.x, 0, GAME_WIDTH), Phaser.Math.Clamp(this.fox.y, 0, GAME_HEIGHT));
+              this.fox.setVelocity(0, 0);
+            }
+
+            this.updateRabbitControls();
+            this.updateFoxBehavior();
+          }
+
+          updateRabbitControls() {
+            const speed = this.getRabbitSpeed();
+            const maxVel = RABBIT_MAX_VELOCITY * (speed / BASE_RABBIT_SPEED);
+            let targetVelX = 0;
+            
+            const timestamp = Date.now();
+            const frameTime = this.time.now;
+            
+            if (this.cursors.left.isDown) {
+              targetVelX = -maxVel;
+            } else if (this.cursors.right.isDown) {
+              targetVelX = maxVel;
+            }
+            
+            const currentVelX = this.rabbit.body.velocity.x;
+            const newVelX = currentVelX + (targetVelX - currentVelX) * ACCELERATION;
+            this.rabbit.setVelocityX(newVelX);
+            
+            if (!this.cursors.left.isDown && !this.cursors.right.isDown) {
+              this.rabbit.setVelocityX(currentVelX * FRICTION);
+            }
+            
+            if (this.time.now % 500 < 16 && (this.cursors.left.isDown || this.cursors.right.isDown)) {
+              console.log(`[${timestamp}] [${frameTime.toFixed(1)}ms] ${this.cursors.left.isDown ? 'LEFT' : 'RIGHT'} - targetVel: ${targetVelX.toFixed(2)}, velX: ${newVelX.toFixed(2)}, pos: (${this.rabbit.x.toFixed(1)}, ${this.rabbit.y.toFixed(1)})`);
+            }
+
+            if ((this.cursors.up.isDown || this.cursors.space.isDown) && this.rabbitGroundContacts > 0) {
+              console.log(`[${timestamp}] [${frameTime.toFixed(1)}ms] JUMP - velocityY: ${JUMP_VELOCITY}`);
+              this.rabbit.setVelocityY(JUMP_VELOCITY);
+              this.rabbitGroundContacts = 0;
+            }
+          }
+
+          updateFoxBehavior() {
+            const dx = this.rabbit.x - this.fox.x;
+            let targetVelX = 0;
+            
+            if (Math.abs(dx) > 10) {
+              targetVelX = dx > 0 ? FOX_MAX_VELOCITY : -FOX_MAX_VELOCITY;
+            }
+            
+            const currentVelX = this.fox.body.velocity.x;
+            const newVelX = currentVelX + (targetVelX - currentVelX) * ACCELERATION;
+            this.fox.setVelocityX(newVelX);
+            
+            if (Math.abs(dx) <= 10) {
+              this.fox.setVelocityX(currentVelX * FRICTION);
+            }
+            
+            if (this.time.now % 500 < 16) {
+              const timestamp = Date.now();
+              console.log(`[${timestamp}] [${this.time.now.toFixed(1)}ms] Fox AI - dx: ${dx.toFixed(1)}, targetVel: ${targetVelX.toFixed(2)}, velX: ${newVelX.toFixed(2)}, pos: (${this.fox.x.toFixed(1)}, ${this.fox.y.toFixed(1)})`);
+            }
+
+            const rabbitHigher = this.rabbit.y + 30 < this.fox.y;
+            if (rabbitHigher && this.foxGroundContacts > 0) {
+              this.fox.setVelocityY(JUMP_VELOCITY * 0.92);
+              this.foxGroundContacts = 0;
+            }
+          }
+
+          getRabbitSpeed() {
+            const penalty = Math.min(this.collectedCarrots * 0.1, 1 - MIN_SPEED_MULTIPLIER);
+            return Math.round(BASE_RABBIT_SPEED * (1 - penalty));
+          }
+
+          updateHud() {
+            ui.time.textContent = String(Math.max(0, this.remainingTime)).padStart(2, "0");
+            ui.carrot.textContent = `${this.collectedCarrots} / ${MAX_CARROTS}`;
+            ui.speed.textContent = this.getRabbitSpeed();
+          }
+
+          finishRound(message, state) {
+            if (this.gameOver) return;
+            this.gameOver = true;
+            if (this.timerEvent) {
+              this.timerEvent.remove();
+            }
+            ui.status.dataset.state = state;
+            ui.status.textContent = message;
+            ui.restart.classList.add("visible");
+            this.updateHud();
+          }
+        }
+
+        const game = new Phaser.Game({
+          type: Phaser.AUTO,
+          parent: "game-root",
+          width: GAME_WIDTH,
+          height: GAME_HEIGHT,
+          backgroundColor: "#050915",
+          scale: {
+            mode: Phaser.Scale.FIT,
+            autoCenter: Phaser.Scale.CENTER_BOTH
+          },
+          physics: {
+            default: "matter",
+            matter: {
+              gravity: { y: 1 },
+              debug: false
+            }
+          },
+          scene: MainScene
+        });
+
+        window.foxRabbitGame = game;
+      })();
+    </script>
+  </body>
+</html>
+
